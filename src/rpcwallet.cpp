@@ -401,19 +401,22 @@ bool ConsolidateUtxoBatch(const CTxDestination& consolidateDest, int nMaxInputs,
     scriptPubKey.SetDestination(consolidateDest);
 
     int64_t nSend = nSum - nFeeEst;
+    string strFailReason;
     for (int attempt = 0; attempt < 8; attempt++)
     {
         CWalletTx wtx;
         CReserveKey reservekey(pwalletMain);
         int64_t nFeeRet = 0;
-        if (!pwalletMain->CreateTransaction(scriptPubKey, nSend, wtx, reservekey, nFeeRet, &coinControl))
+        if (!pwalletMain->CreateTransaction(scriptPubKey, nSend, wtx, reservekey, nFeeRet, &coinControl, &strFailReason))
         {
             if (nFeeRet > 0 && nSum > nFeeRet + CENT)
             {
                 nSend = nSum - nFeeRet;
                 continue;
             }
-            strError = "UTXO consolidation transaction creation failed";
+            strError = strFailReason.empty()
+                ? "UTXO consolidation transaction creation failed"
+                : string("UTXO consolidation transaction creation failed: ") + strFailReason;
             return false;
         }
 
@@ -430,7 +433,9 @@ bool ConsolidateUtxoBatch(const CTxDestination& consolidateDest, int nMaxInputs,
         return true;
     }
 
-    strError = "UTXO consolidation transaction creation failed";
+    strError = strFailReason.empty()
+        ? "UTXO consolidation transaction creation failed"
+        : string("UTXO consolidation transaction creation failed: ") + strFailReason;
     return false;
 }
 
@@ -480,10 +485,11 @@ Value sendsmart(const Array& params, bool fHelp)
             CWalletTx wtx;
             CReserveKey reservekey(pwalletMain);
             int64_t nFeeRequired = 0;
+            string strFailReason;
             CScript scriptPubKey;
             scriptPubKey.SetDestination(address.Get());
 
-            if (pwalletMain->CreateTransaction(scriptPubKey, nAmount, wtx, reservekey, nFeeRequired))
+            if (pwalletMain->CreateTransaction(scriptPubKey, nAmount, wtx, reservekey, nFeeRequired, NULL, &strFailReason))
             {
                 if (!pwalletMain->CommitTransaction(wtx, reservekey))
                     throw JSONRPCError(RPC_WALLET_ERROR,
@@ -503,7 +509,9 @@ Value sendsmart(const Array& params, bool fHelp)
                 throw JSONRPCError(RPC_WALLET_INSUFFICIENT_FUNDS,
                     strprintf("Insufficient funds after fee estimate of %s", FormatMoney(nFeeRequired).c_str()));
 
-            strLastError = "Transaction creation failed";
+            strLastError = strFailReason.empty()
+                ? "Transaction creation failed"
+                : strFailReason;
         }
 
         if (round == nMaxRounds)
@@ -962,12 +970,16 @@ Value sendmany(const Array& params, bool fHelp)
     // Send
     CReserveKey keyChange(pwalletMain);
     int64_t nFeeRequired = 0;
-    bool fCreated = pwalletMain->CreateTransaction(vecSend, wtx, keyChange, nFeeRequired);
+    string strFailReason;
+    bool fCreated = pwalletMain->CreateTransaction(vecSend, wtx, keyChange, nFeeRequired, NULL, &strFailReason);
     if (!fCreated)
     {
         if (totalAmount + nFeeRequired > pwalletMain->GetBalance())
             throw JSONRPCError(RPC_WALLET_INSUFFICIENT_FUNDS, "Insufficient funds");
-        throw JSONRPCError(RPC_WALLET_ERROR, "Transaction creation failed");
+        throw JSONRPCError(RPC_WALLET_ERROR,
+            strFailReason.empty()
+                ? string("Transaction creation failed")
+                : string("Transaction creation failed: ") + strFailReason);
     }
     if (!pwalletMain->CommitTransaction(wtx, keyChange))
         throw JSONRPCError(RPC_WALLET_ERROR, "Transaction commit failed");
